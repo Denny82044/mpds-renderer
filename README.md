@@ -2,15 +2,15 @@
 
 Turn your **Get the Lead Out** rounds from Mario Party DS into videos with sound.
 
-You play on a real 3DS or 2DS with the [MPDS Recorder](LINK-TO-RECORDER). This app then replays each round on your phone or computer and saves it as a video.
+You play on a real 3DS or 2DS with the [MPDS Recorder](https://github.com/Denny82044/mpds-recorder). This app then replays each round on your phone or computer and saves it as a video.
 
 ## What you need
 
-- The [recorder](LINK-TO-RECORDER) on your 3DS or 2DS
-- Your own copy of **Mario Party DS (USA, Rev 2)** as a `.nds` file, with the 1080Hz input mod
+- The [recorder](https://github.com/Denny82044/mpds-recorder) on your 3DS or 2DS
+- Your own copy of **Mario Party DS (USA, Rev 2)** as a `.nds` file, with the 1080Hz or 60Hz CPS overlay mod
 - A phone or computer: Windows, Linux, or Android (64-bit ARM)
 
-No game files are included, and we can't send them to you.
+**No game files are included.**
 
 ## Download
 
