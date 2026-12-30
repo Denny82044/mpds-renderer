@@ -1,0 +1,24 @@
+# Never commit games or saved emulator states
+*.nds
+*.dst
+*.dsv
+# Build output
+build/
+dist/
+venv/
+renders/
+__pycache__/
+*.pyc
+*.dll
+*.so
+*.exe
+*.apk
+*.aab
+.gradle/
+.cxx/
+.idea/
+local.properties
+*.jks
+*.keystore
+3ds-address.txt
+*.mp4

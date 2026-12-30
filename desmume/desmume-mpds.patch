@@ -1,0 +1,51 @@
+diff --git a/desmume/src/SPU.cpp b/desmume/src/SPU.cpp
+index b19f9c9..23b862d 100644
+--- a/desmume/src/SPU.cpp
++++ b/desmume/src/SPU.cpp
+@@ -1611,6 +1611,7 @@ static void SPU_MixAudio(bool actuallyMix, SPU_struct *SPU, int length)
+ 		{
+ 			// Apply Master Volume
+ 			SPU->sndbuf[i] = spumuldiv7(SPU->sndbuf[i], vol);
++			SPU->sndbuf[i] = (s32)(((s64)SPU->sndbuf[i] * 7) / 10); // headroom: loud parts were clipping
+ 			s16 outsample = MinMax(SPU->sndbuf[i],-0x8000,0x7FFF);
+ 			SPU->outbuf[i] = outsample;
+ 		}
+diff --git a/desmume/src/frontend/interface/interface.cpp b/desmume/src/frontend/interface/interface.cpp
+index 19fcb10..ce570a7 100644
+--- a/desmume/src/frontend/interface/interface.cpp
++++ b/desmume/src/frontend/interface/interface.cpp
+@@ -688,3 +688,34 @@ EXPORTED void desmume_movie_stop()
+ {
+     FCEUI_StopMovie();
+ }
++
++// Record the emulator's own sound output, in step with emulated frames
++extern "C" EXPORTED int desmume_wav_begin(const char* path) { CommonSettings.spuInterpolationMode = SPUInterpolation_Cosine; return WAV_Begin(path, WAVMODE_CORE) ? 1 : 0; }
++extern "C" EXPORTED void desmume_wav_end() { WAV_End(); }
++
++// Internal resolution: the 3D is drawn at scale x the DS's own size, 2D art is enlarged to match
++extern "C" EXPORTED void desmume_set_scale(int scale) { GPU->SetCustomFramebufferSize(256 * scale, 192 * scale); }
++// Both screens, top above bottom, as RGB. out holds 256*s * 384*s * 3 bytes. Returns s.
++extern "C" EXPORTED int desmume_get_frame(u8* out)
++{
++    const NDSDisplayInfo &info = GPU->GetDisplayInfo();
++    const size_t s = info.customWidth / GPU_FRAMEBUFFER_NATIVE_WIDTH;
++    const size_t w = 256 * s, h = 192 * s;
++    for (int screen = 0; screen < 2; screen++)
++    {
++        const u16 *src = (const u16 *)info.renderedBuffer[screen];
++        const size_t sw = info.renderedWidth[screen], sh = info.renderedHeight[screen];
++        const float light = info.backlightIntensity[screen];
++        for (size_t y = 0; y < h; y++)
++            for (size_t x = 0; x < w; x++)
++            {
++                const u16 c = src[(y * sh / h) * sw + (x * sw / w)];
++                for (int k = 0; k < 3; k++)
++                {
++                    const int v = (c >> (5 * k)) & 31;
++                    *out++ = (u8)(((v << 3) | (v >> 2)) * light);
++                }
++            }
++    }
++    return (int)s;
++}

@@ -1,0 +1,75 @@
+# MPDS Replay Renderer: Get the Lead Out
+
+Turn your **Get the Lead Out** rounds from Mario Party DS into videos with sound.
+
+You play on a real 3DS or 2DS with the [MPDS Recorder](LINK-TO-RECORDER). This app then replays each round on your phone or computer and saves it as a video.
+
+## What you need
+
+- The [recorder](LINK-TO-RECORDER) on your 3DS or 2DS
+- Your own copy of **Mario Party DS (USA, Rev 2)** as a `.nds` file, with the 1080Hz input mod
+- A phone or computer: Windows, Linux, or Android (64-bit ARM)
+
+No game files are included, and we can't send them to you.
+
+## Download
+
+Go to the **Releases** page (right side of this page) and pick your system.
+
+### Windows
+1. Put `MPDS-Renderer.exe` in a new folder.
+2. Put your game in the same folder and name it `ROM.nds`.
+3. Double-click `MPDS-Renderer.exe`.
+
+### Linux
+1. Install ffmpeg (on Ubuntu: `sudo apt install ffmpeg`).
+2. Extract the download.
+3. Put your game, named `ROM.nds`, next to the `MPDS-Renderer` program.
+4. Run `MPDS-Renderer`.
+
+### Android
+1. Install the APK.
+2. Open the app and choose your game file. You only do this once.
+
+Videos are saved in the `renders` folder next to the program (on Android, in **Movies/MPDS Renderer**).
+
+## Getting your recordings
+
+- **SD card:** plug it in and pick it in the app.
+- **Wi-Fi:** open **ftpd** on your 3DS, then pick **Connect to 3DS wirelessly**. Both devices must be on the same Wi-Fi. The recorder puts ftpd on your SD card for you.
+
+Then choose a session, a score, the characters and the video quality.
+
+## Not fully tested
+
+- On Android, reading from an SD card or folder, and setting up an SD card, have not been tried on a real device.
+- Android has only been tried on a Pixel 7a.
+
+## Building it yourself
+
+| Folder | What it is |
+|---|---|
+| `pc/` | Windows and Linux app (Python) |
+| `android/` | Android app (open in Android Studio and press Run) |
+| `desmume/` | Our changes to the DeSmuME emulator |
+| `tests/` | Developer tests (some paths are hard-coded to `/tmp`) |
+
+DeSmuME changes apply to [TASEmulators/desmume](https://github.com/TASEmulators/desmume) at commit `b549f71b83287f265b6d74b9e77ef5d98a617190`:
+
+    git apply desmume-mpds.patch
+
+**Linux** (built on Ubuntu 24.04, Python 3.12): in `desmume/src/frontend/interface`, run `meson setup build --buildtype=release && ninja -C build`. Copy `libdesmume.so` into `pc/`, install `py-desmume==0.0.9`, `pillow` and `pyinstaller`, then run `pyinstaller MPDS-Renderer-linux.spec` inside `pc/`.
+
+**Windows:** put `desmume.dll` and `SDL2.dll` in `pc/`, run `setup.bat`, then `build_exe.bat`. The DLL was cross-compiled on Linux with mingw-w64, SDL2 2.30.9 and zlib 1.3.1: see `desmume/build_windows_dll.py` (edit the paths at the top) and `desmume/link_windows_dll.sh`.
+
+## Credits and licences
+
+This project is licensed under GPL v3 (see `LICENSE`). It was made with help from AI (Claude).
+
+- [DeSmuME](https://github.com/TASEmulators/desmume): GPL v2 or later (`desmume/GPL-DeSmuME.txt`)
+- [py-desmume](https://github.com/SkyTemple/py-desmume): GPL v3
+- [ftpd](https://github.com/mtheall/ftpd) by Michael Theall, v3.2.1: GPL v3
+- [SDL](https://github.com/libsdl-org/SDL): zlib licence
+- [FFmpeg](https://ffmpeg.org), included in the Windows build through [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg): GPL
+
+Not affiliated with or endorsed by Nintendo.
