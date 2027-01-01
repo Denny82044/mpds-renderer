@@ -70,7 +70,7 @@ DeSmuME changes apply to [TASEmulators/desmume](https://github.com/TASEmulators/
 
 **Linux** (built on Ubuntu 24.04, Python 3.12): in `desmume/src/frontend/interface`, run `meson setup build --buildtype=release && ninja -C build`. Copy `libdesmume.so` into `pc/`, install `py-desmume==0.0.9`, `pillow` and `pyinstaller`, then run `pyinstaller MPDS-Renderer-linux.spec` inside `pc/`.
 
-**Windows:** put `desmume.dll` and `SDL2.dll` in `pc/`, run `setup.bat`, then `build_exe.bat`. The DLL was cross-compiled on Linux with mingw-w64, SDL2 2.30.9 and zlib 1.3.1: see `desmume/build_windows_dll.py` (edit the paths at the top) and `desmume/link_windows_dll.sh`.
+**Windows:** download `windows-dlls.zip` from Releases and extract `desmume.dll` and `SDL2.dll` into `pc/`. Run `setup.bat`, then `build_exe.bat`. To rebuild the DLL yourself, see `desmume/build_windows_dll.py` and `desmume/link_windows_dll.sh` (Linux with mingw-w64; edit the paths first).
 
 ## Credits and licences
 
