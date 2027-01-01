@@ -14,7 +14,7 @@ You play on a real 3DS or 2DS with the [MPDS Recorder](https://github.com/Denny8
 
 ## Download
 
-Go to the **Releases** page (right side of this page) and pick your system.
+Download the [latest release](https://github.com/Denny82044/mpds-renderer/releases/latest) for your operating system.
 
 ### Windows
 1. Put `MPDS-Renderer.exe` in a new folder.
@@ -61,7 +61,7 @@ Then choose a session, a score, the characters and the video quality.
 |---|---|
 | `pc/` | Windows and Linux app (Python) |
 | `android/` | Android app (open in Android Studio and press Run) |
-| `desmume/` | Our changes to the DeSmuME emulator |
+| `desmume/` | Changes to the DeSmuME emulator |
 | `tests/` | Developer tests (some paths are hard-coded to `/tmp`) |
 
 DeSmuME changes apply to [TASEmulators/desmume](https://github.com/TASEmulators/desmume) at commit `b549f71b83287f265b6d74b9e77ef5d98a617190`:
