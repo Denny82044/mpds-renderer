@@ -82,7 +82,13 @@ static std::map<int, int> take_out_pauses(Run& run)
         if (timer > 0 && timer < 599)
             while (i + n < count && run.samples[i + n][0] == timer && !run.samples[i + n][1]) n++;
         if (n >= PAUSE_MIN) { pauses[kept.size()] = n; i += n; }
-        else kept.push_back(run.samples[i++]);
+        else if (n) {  // the console dropped a frame, which the emulator will not: merge them
+            for (; n; n--, i++) {
+                const int presses = kept.back()[4] + run.samples[i][4];
+                kept.back() = run.samples[i];
+                kept.back()[4] = presses < 255 ? presses : 255;
+            }
+        } else kept.push_back(run.samples[i++]);
     }
     run.samples.swap(kept);
     return pauses;
@@ -349,7 +355,9 @@ std::string render_run(const char* rom, const char* save, const char* replayPath
                 const unsigned p = work();
                 need = ((int)s[2] - (int)(p ? core_read16(p + 0x200) : 0));
                 need = need >= 0 ? need / 3 : -((-need + 2) / 3);
-                if (need <= 0 && run.lead && !(s[0] > 0 && s[0] <= 599)) need = s[4];
+                // Once time is up and the console's score has settled, only repeat its late presses
+                if (!(s[0] > 0 && s[0] <= 599) && s[2] == run.samples[i - 4 > first ? i - 4 : first][2])
+                    need = run.lead ? s[4] : 0;
             } else need = run.lead ? s[4] : 0;
             if (need > 0) core_write16(PENDING, need < 255 ? need : 255);
         }

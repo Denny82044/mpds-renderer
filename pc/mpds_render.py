@@ -124,6 +124,10 @@ def find_pauses(samples, first):
         if n >= PAUSE_MIN:
             pauses[len(kept)] = n
             i += n
+        elif n:  # the console dropped a frame, which the emulator will not: merge them
+            for same in samples[i:i + n]:
+                kept[-1] = (*same[:4], min(kept[-1][4] + same[4], 255), *same[5:])
+            i += n
         else:
             kept.append(samples[i])
             i += 1
@@ -317,8 +321,9 @@ class Game:
             if 0 <= i < len(samples):
                 if i >= first:  # during the round, follow the score exactly
                     need = (samples[i][2] - self.timer_and_score()[1]) // 3
-                    if need <= 0 and lead and not 0 < samples[i][0] <= 599:
-                        need = samples[i][4]  # time is up: keep repeating late presses
+                    # Once time is up and the console's score has settled, only repeat its late presses
+                    if not 0 < samples[i][0] <= 599 and samples[i][2] == samples[max(first, i - 4)][2]:
+                        need = samples[i][4] if lead else 0
                 else:           # before it, repeat the presses seen on each frame
                     need = samples[i][4] if lead else 0
                 if need > 0:
