@@ -19,6 +19,10 @@ static const unsigned PENDING = 0x02002542, COM_DECIDES = 0x0215DDD4, RECORD = 0
 static const int A = 1, START = 8, DOWN = 128;   // bits for core_keys
 static const char* NAMES[] = { "Mario", "Luigi", "Wario", "Yoshi", "Peach", "Daisy", "Waluigi", "Toad" };
 
+static const int PAUSE_MIN = 15;  // video frames the round timer must stand still to count as a pause
+static const double FRAME_RATE = 33513982.0 / 560190.0;
+static int pausedFrames;          // while above 0, fill_yuv writes PAUSED over the picture
+
 static Listener* listener;
 static int menuFrames;
 static int picture[256 * 384];
@@ -54,11 +58,78 @@ static std::string read_run(const char* path, Run& run)
     for (uint32_t i = 0; i < count; i++) {
         std::vector<uint16_t> s(8, 0);
         for (int k = 0; k < run.width; k++) s[k] = d[16 + (i * run.width + k) * 2] | (d[17 + (i * run.width + k) * 2] << 8);
-        run.samples.push_back(s);
+        if (s[4] == 0x8000 && !run.samples.empty()) {  // a long wait, counted by the recorder
+            std::vector<uint16_t> before = run.samples.back(), same = s;
+            same[4] = 0; same[5] = before[5]; same[6] = before[6]; same[7] = before[7];
+            run.samples.insert(run.samples.end(), s[6] | ((uint32_t)s[7] << 16), same);
+        } else run.samples.push_back(s);
     }
-    for (uint32_t i = 1; i < count; i++)
+    for (uint32_t i = 1; i < run.samples.size(); i++)
         if (run.samples[i - 1][0] == 599 && run.samples[i][0] > 500 && run.samples[i][0] < 599) { run.first = i; break; }
     return "";
+}
+
+// Cut out the frames where the round was paused (the timer stood still), and note
+// how many there were before each sample that is left
+static std::map<int, int> take_out_pauses(Run& run)
+{
+    std::map<int, int> pauses;
+    std::vector<std::vector<uint16_t>> kept(run.samples.begin(), run.samples.begin() + run.first + 1);
+    const int count = run.samples.size();
+    for (int i = run.first + 1; i < count;) {
+        const int timer = run.samples[i - 1][0];
+        int n = 0;
+        if (timer > 0 && timer < 599)
+            while (i + n < count && run.samples[i + n][0] == timer && !run.samples[i + n][1]) n++;
+        if (n >= PAUSE_MIN) { pauses[kept.size()] = n; i += n; }
+        else kept.push_back(run.samples[i++]);
+    }
+    run.samples.swap(kept);
+    return pauses;
+}
+
+// The recorder's mod code, near the start of the game, points at its own variables
+static bool has_1080hz_mod(const char* rom)
+{
+    std::vector<uint8_t> d(0x2000);
+    FILE* f = fopen(rom, "rb");
+    if (!f) return false;
+    const bool read = fseek(f, 0x6000, SEEK_SET) == 0 && fread(d.data(), 1, d.size(), f) == d.size();
+    fclose(f);
+    for (size_t i = 0; read && i + 4 <= d.size(); i += 4)
+        if (le32(&d[i]) == PENDING - 2) return true;
+    return false;
+}
+
+// ---- the PAUSED lettering: 5x7 dots, one row per byte ----
+static bool dot(const char* text, int size, double top, double x, double y)
+{
+    static const char* LETTERS = "PAUSED0123456789:.FRM";
+    static const uint8_t ROWS[][7] = {
+        {30,17,17,30,16,16,16}, {14,17,17,31,17,17,17}, {17,17,17,17,17,17,14}, {15,16,16,14,1,1,30},
+        {31,16,16,30,16,16,31}, {30,17,17,17,17,17,30}, {14,17,19,21,25,17,14}, {4,12,4,4,4,4,14},
+        {14,17,1,2,4,8,31}, {30,1,1,14,1,1,30}, {2,6,10,18,31,2,2}, {31,16,30,1,1,17,14},
+        {6,8,16,30,17,17,14}, {31,1,2,4,8,8,8}, {14,17,17,14,17,17,14}, {14,17,17,15,1,2,12},
+        {0,4,4,0,4,4,0}, {0,0,0,0,0,12,12},
+        {31,16,16,30,16,16,16}, {30,17,17,30,20,18,17}, {17,27,21,21,17,17,17} };
+    const int length = strlen(text);
+    const double left = 128 - (length * 6 - 1) * size / 2.0;
+    if (x < left || y < top) return false;
+    const int column = (int)((x - left) / size), row = (int)((y - top) / size);
+    if (row >= 7 || column >= length * 6 - 1 || column % 6 == 5) return false;
+    const char* found = strchr(LETTERS, text[column / 6]);
+    return found && ((ROWS[found - LETTERS][row] >> (4 - column % 6)) & 1);
+}
+
+// White lettering with a black edge: how long the game's pause menu has been up
+static int paused_colour(int c, const char* text, double x, double y)
+{
+    if (y < 136 || y > 158) return c;
+    if (dot(text, 2, 140, x, y)) return 0xFFFFFF;
+    for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++)
+            if (dot(text, 2, 140, x + dx, y + dy)) return 0;
+    return c;
 }
 
 // ---- the game ----
@@ -197,6 +268,9 @@ std::string render_run(const char* rom, const char* save, const char* replayPath
     if (chars) for (int i = 0; i < run.players; i++) run.chars[i] = chars[i] & 7;
     detail = 1;
 
+    pausedFrames = 0;
+    if (!has_1080hz_mod(rom))
+        return "This game does not have the 1080Hz mod. Choose Mario Party DS (USA, Rev 2) with the 1080Hz mod. The 60Hz CPS overlay mod does not work.";
     out.say("Starting the game...", 0);
     if (!core_open(rom, save)) return "Could not open the game. Is it Mario Party DS (USA)?";
     GPU->SetCustomFramebufferSize(256, 192);
@@ -227,12 +301,23 @@ std::string render_run(const char* rom, const char* save, const char* replayPath
     }
     core_keys(0);
     if (start < 0) return "Could not reach the start of the round.";
+    // Start pauses the normal game, Down the down-pause build: try one
+    int pauseKey = START;
+    core_keys(START);
+    core_frames(4);
+    core_keys(0);
+    core_frames(8);
+    const unsigned probe = work();
+    const int before = probe ? core_read16(probe + 0x230) : -1;
+    core_frames(4);
+    if (!probe || core_read16(probe + 0x230) != before) pauseKey = DOWN;
     if (!savestate_load(state)) return "Could not go back to the instructions screen.";
 
     hook_com();
     detail = wanted;
     GPU->SetCustomFramebufferSize(256 * detail, 192 * detail);
     CommonSettings.spuInterpolationMode = SPUInterpolation_Cosine;
+    const std::map<int, int> pauses = take_out_pauses(run);
     const int count = run.samples.size(), first = run.first;
     comCount = run.width == 8 ? 3 : 1;
     uint16_t com[3] = { 0, 0, 0 };
@@ -242,6 +327,21 @@ std::string render_run(const char* rom, const char* save, const char* replayPath
     for (int f = 0; f < start + count + 1500; f++) {
         start_keys(f);
         const int i = f - start + first;
+        const auto pause = pauses.find(i);
+        if (pause != pauses.end()) {  // the game holds still meanwhile
+            const int n = pause->second, leave = n - 30 > 12 ? n - 30 : 12;  // closing takes 30 frames
+            for (int k = 0; k < n; k++) {
+                if (k == 0) core_keys(pauseKey);
+                if (k == leave) core_keys(2);  // B
+                if (k == 4 || k == leave + 4) core_keys(0);
+                core_frames(1);
+                pausedFrames = k + 1;
+                out.frame();
+                shown++;
+            }
+            core_keys(0);
+            pausedFrames = 0;
+        }
         if (i >= 0 && i < count) {
             const std::vector<uint16_t>& s = run.samples[i];
             int need;
@@ -287,17 +387,29 @@ std::string render_run(const char* rom, const char* save, const char* replayPath
     return "";
 }
 
-void fill_yuv(int scale, uint8_t* y, int yRow, int yStep, uint8_t* u, int uRow, int uStep, uint8_t* v, int vRow, int vStep)
+void fill_yuv(int width, int scale, uint8_t* y, int yRow, int yStep, uint8_t* u, int uRow, int uStep, uint8_t* v, int vRow, int vStep)
 {
     const int* source = current_picture();
+    char clock[40] = "";
+    if (pausedFrames > 0) {
+        const int hundredths = (int)(pausedFrames / FRAME_RATE * 100);
+        snprintf(clock, sizeof clock, "%d FRAMES  %d:%02d.%02d", pausedFrames, hundredths / 6000,
+                 hundredths / 100 % 60, hundredths % 100);
+    }
+    const int left = (width - 256 * scale) / 2 & ~1;
     for (int py = 0; py < 384 * scale; py++) {
+        memset(y + (size_t)py * yRow, 16, yStep * (width - 1) + 1);
+        if (!(py & 1))
+            for (int px = 0; px < width / 2; px++) u[(py / 2) * uRow + px * uStep] = v[(py / 2) * vRow + px * vStep] = 128;
         const int* line = source + (size_t)(py * detail / scale) * 256 * detail;
         for (int px = 0; px < 256 * scale; px++) {
-            const int c = line[px * detail / scale], r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
-            y[py * yRow + px * yStep] = (uint8_t)(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
+            int c = line[px * detail / scale];
+            if (pausedFrames > 0) c = paused_colour(c, clock, (double)px / scale, (double)py / scale);
+            const int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+            y[py * yRow + (px + left) * yStep] = (uint8_t)(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
             if (!(px & 1) && !(py & 1)) {
-                u[(py / 2) * uRow + (px / 2) * uStep] = (uint8_t)(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128);
-                v[(py / 2) * vRow + (px / 2) * vStep] = (uint8_t)(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128);
+                u[(py / 2) * uRow + ((px + left) / 2) * uStep] = (uint8_t)(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128);
+                v[(py / 2) * vRow + ((px + left) / 2) * vStep] = (uint8_t)(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128);
             }
         }
     }

@@ -41,10 +41,10 @@ Java_com_denny82044_mpdsrenderergtlo_RenderJob_render(JNIEnv* env, jobject job, 
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_denny82044_mpdsrenderergtlo_RenderJob_fill(JNIEnv* env, jobject, jint scale,
+Java_com_denny82044_mpdsrenderergtlo_RenderJob_fill(JNIEnv* env, jobject, jint width, jint scale,
     jobject y, jint yRow, jint yStep, jobject u, jint uRow, jint uStep, jobject v, jint vRow, jint vStep)
 {
-    fill_yuv(scale, (uint8_t*)env->GetDirectBufferAddress(y), yRow, yStep,
+    fill_yuv(width, scale, (uint8_t*)env->GetDirectBufferAddress(y), yRow, yStep,
              (uint8_t*)env->GetDirectBufferAddress(u), uRow, uStep,
              (uint8_t*)env->GetDirectBufferAddress(v), vRow, vStep);
 }

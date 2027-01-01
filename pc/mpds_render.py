@@ -9,7 +9,7 @@ The renderer boots the game with its own built-in save and works the menus itsel
 Run the setup once first.
 As MPDS-Renderer.exe: put your ROM (ROM.nds) beside it, then drag replay folders onto it,
 or double-click it for the menu (the same happens with no arguments)."""
-import base64, os, shutil, struct, subprocess, sys, tempfile, time, zlib
+import base64, os, shutil, struct, subprocess, sys, tempfile, time, wave, zlib
 HERE = os.path.dirname(os.path.abspath(__file__))  # in the .exe: where its bundled files unpack
 FROZEN = getattr(sys, 'frozen', False)             # running as the packaged .exe
 if FROZEN and os.name != 'nt':  # ffmpeg and friends must not load the package's own libraries
@@ -18,7 +18,7 @@ os.environ['SDL_VIDEODRIVER'] = os.environ['SDL_AUDIODRIVER'] = 'dummy'
 from desmume.emulator import DeSmuME
 from desmume.controls import keymask, Keys
 from ctypes import create_string_buffer
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 WINDOWS = os.name == 'nt'
 LIB = os.environ.get('DESMUME_LIB', os.path.join(HERE, 'desmume.dll' if WINDOWS else 'libdesmume.so'))
@@ -76,7 +76,8 @@ def read_replays(path):
         width = 8 if data[at:at + 4] == b'MPR3' else 6  # MPR3 adds the third and fourth players
         samples = [struct.unpack_from(f'<{width}H', data, at + 16 + i * width * 2) for i in range(count)]
         lead = data[at:at + 4] != b'MPRP'  # has the run-up, presses and record
-        first = next((i for i in range(1, count) if samples[i - 1][0] == 599 and 500 < samples[i][0] < 599), 1)
+        samples = expand(samples)
+        first = next((i for i in range(1, len(samples)) if samples[i - 1][0] == 599 and 500 < samples[i][0] < 599), 1)
         yield session, final, samples, first, lead, chars
 
 def plain_savestate(path):
@@ -90,8 +91,57 @@ def plain_savestate(path):
     f.close()
     return f.name
 
+PAUSE_MIN = 15  # video frames the round timer must stand still to count as a pause
+ROM_NEEDS_MOD = ('This game does not have the 1080Hz mod, so replays cannot be rendered with it.\n'
+                 'Use Mario Party DS (USA, Rev 2) with the 1080Hz mod. The 60Hz CPS overlay mod does not work.')
+
+def has_1080hz_mod(rom):
+    """The mod's code, near the start of the game, points at its own variables."""
+    with open(rom, 'rb') as f:
+        f.seek(0x6000)
+        return struct.pack('<I', PENDING - 2) in f.read(0x2000)
+
+def expand(samples):
+    """The recorder counts a long wait instead of storing each frame: write them out again."""
+    out = []
+    for s in samples:
+        if s[4] == 0x8000 and out:
+            before = out[-1]
+            out += [(s[0], s[1], s[2], s[3], 0, s[5], before[6], before[7])] * (s[6] | s[7] << 16)
+        else:
+            out.append(s)
+    return out
+
+def find_pauses(samples, first):
+    """Cut out the frames where the round was paused (the timer stood still).
+    Returns the shortened samples, and {sample index: frames paused before it}."""
+    kept, pauses, i = list(samples[:first + 1]), {}, first + 1
+    while i < len(samples):
+        timer = samples[i - 1][0]
+        n = 0
+        if 0 < timer < 599:
+            while i + n < len(samples) and samples[i + n][0] == timer and not samples[i + n][1]: n += 1
+        if n >= PAUSE_MIN:
+            pauses[len(kept)] = n
+            i += n
+        else:
+            kept.append(samples[i])
+            i += 1
+    return kept, pauses
+
+def paused_picture(shot, frames):
+    """The game's pause menu, with how long it has been up along the very bottom."""
+    picture = shot.copy()
+    draw = ImageDraw.Draw(picture)
+    unit = picture.width / 256
+    text = f'{frames} frames   {int(frames / FPS // 60)}:{frames / FPS % 60:05.2f}'
+    draw.text((picture.width / 2, 140 * unit), text, font=ImageFont.load_default(size=round(13 * unit)),
+              fill='white', anchor='mm', stroke_width=max(1, round(1.5 * unit)), stroke_fill='black')
+    return picture
+
 class Game:
     def __init__(self, rom, state):
+        if not has_1080hz_mod(rom): sys.exit(ROM_NEEDS_MOD)
         self.e = DeSmuME(LIB)
         self.e.open(rom)
         self.com_target = None  # the COM score your console had on this frame
@@ -226,11 +276,35 @@ class Game:
             timer = self.timer_and_score()[0]
             if timer == 599: armed = True
             elif armed and timer is not None and 500 < timer < 599:
+                self.pause_key = self.find_pause_key()
                 return f
         sys.exit('Could not reach the start of the round. Did the menus get to the instructions screen?')
 
-    def replay(self, samples, first, lead, start, on_frame):
+    def find_pause_key(self):
+        """Start pauses the normal game, Down the down-pause build. The dry run can try it."""
+        self.e.input.keypad_add_key(keymask(Keys.KEY_START))
+        for n in range(16):
+            if n == 4: self.e.input.keypad_rm_key(keymask(Keys.KEY_START))
+            self.e.cycle(False)
+            if n == 11: before = self.timer_and_score()[0]
+        return 'KEY_START' if self.timer_and_score()[0] == before else 'KEY_DOWN'
+
+    def pause_game(self, length, on_frame):
+        """Open the game's own pause menu for as long as the console's timer stood still."""
+        keys = self.e.input
+        def hold(name, down):
+            (keys.keypad_add_key if down else keys.keypad_rm_key)(keymask(getattr(Keys, name)))
+        leave = max(12, length - 30)  # the menu takes about 30 frames to close
+        for n in range(length):
+            if n in (0, 4): hold(self.pause_key, n == 0)
+            if n in (leave, leave + 4): hold('KEY_B', n == leave)
+            self.e.cycle(False)
+            on_frame(n + 1)
+        hold('KEY_B', False)
+
+    def replay(self, samples, first, lead, start, on_frame, on_pause=None):
         """samples[first] belongs to emulated frame `start`."""
+        samples, pauses = find_pauses(samples, first)  # already expanded
         self.restart()
         finished = dark = 0
         com = [0] * (3 if len(samples[0]) == 8 else 1)
@@ -239,6 +313,7 @@ class Game:
         for f in range(start + len(samples) + 1500):
             self.start_keys(f)
             i = f - start + first
+            if on_pause and i in pauses: self.pause_game(pauses[i], on_pause)
             if 0 <= i < len(samples):
                 if i >= first:  # during the round, follow the score exactly
                     need = (samples[i][2] - self.timer_and_score()[1]) // 3
@@ -270,7 +345,7 @@ def can_scale():
     except OSError:
         return False
 
-def render(game, samples, first, lead, start, out, scale=1):
+def render(game, samples, first, lead, start, out, scale=1, wide=True):
     w, h = 256 * scale, 384 * scale
     # The DS picture is tiny, so it is at least tripled (with hard pixel edges)
     enlarge = max(1, 3 // scale) if scale < 3 else 1
@@ -278,26 +353,29 @@ def render(game, samples, first, lead, start, out, scale=1):
     with tempfile.TemporaryDirectory() as tmp:
         video, audio = os.path.join(tmp, 'v.mp4'), os.path.join(tmp, 'a.wav')
         ff = subprocess.Popen([find_ffmpeg(), '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24',
-            '-s', f'{w}x{h}', '-r', str(FPS), '-i', '-', '-vf', f'scale={w * enlarge}:{h * enlarge}:flags=neighbor',
+            '-s', f'{w}x{h}', '-r', str(FPS), '-i', '-', '-vf', f'scale={w * enlarge}:{h * enlarge}:flags=neighbor'
+            + (',pad=ceil(ih*16/18)*2:ih:(ow-iw)/2:0:black' if wide else ''),  # 16:9, so YouTube keeps it whole
             '-c:v', 'libx264', '-crf', '16', '-pix_fmt', 'yuv420p', video], stdin=subprocess.PIPE)
         # Picture and sound both begin at the fade-in, leaving out the instructions screen
         frame = 0
         def record_sound():
             game.e.lib.desmume_wav_begin(os.fsencode(audio))
         if game.fade_in == 0: record_sound()
-        def on_frame():
-            nonlocal frame
+        shot = None
+        def on_frame(paused=0):  # paused: frames the pause menu has been up
+            nonlocal frame, shot
             if big is None:
                 shot = game.e.screenshot().convert('RGB')
             else:
                 game.e.lib.desmume_get_frame(big)
                 shot = Image.frombuffer('RGB', (w, h), big, 'raw', 'RGB', 0, 1)
+            if paused: shot = paused_picture(shot, paused)
             if frame >= game.fade_in: ff.stdin.write(shot.tobytes())
             frame += 1
             if frame == game.fade_in: record_sound()
             return shot
         if scale > 1: game.e.lib.desmume_set_scale(scale)
-        game.replay(samples, first, lead, start, on_frame)
+        game.replay(samples, first, lead, start, on_frame, on_frame)
         if scale > 1: game.e.lib.desmume_set_scale(1)  # the menus are worked at the DS's own size
         game.e.lib.desmume_wav_end()
         ff.stdin.close(); ff.wait()
@@ -374,7 +452,7 @@ def main():
             print('Finding the start of the round...', flush=True)
             starts[game.state] = game.find_start()
         start = starts[game.state]
-        render(game, samples, first, lead, start, out, scale)
+        render(game, samples, first, lead, start, out, scale, '--tall' not in sys.argv)
         print(f'  took {time.time() - began:.0f} seconds')
         print(f'Saved {out}')
 

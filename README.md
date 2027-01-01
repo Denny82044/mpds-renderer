@@ -7,7 +7,7 @@ You play on a real 3DS or 2DS with the [MPDS Recorder](https://github.com/Denny8
 ## What you need
 
 - The [recorder](https://github.com/Denny82044/mpds-recorder) on your 3DS or 2DS
-- Your own copy of **Mario Party DS (USA, Rev 2)** as a `.nds` file, with the 1080Hz or 60Hz CPS overlay mod
+- Your own copy of **Mario Party DS (USA, Rev 2)** as a `.nds` file, **with the 1080Hz mod**. The renderer will not accept other copies, including the 60Hz CPS overlay mod. Runs recorded on the 60Hz mod can still be rendered this way.
 - A phone or computer: Windows, Linux, or Android (64-bit ARM)
 
 **No game files are included.**
@@ -32,6 +32,16 @@ Go to the **Releases** page (right side of this page) and pick your system.
 2. Open the app and choose your game file. You only do this once.
 
 Videos are saved in the `renders` folder next to the program (on Android, in **Movies/MPDS Renderer**).
+
+## Videos
+
+Videos are widescreen (16:9) by default, so YouTube doesn't turn them into Shorts. You can render several runs at once, and keep copies of replays fetched over Wi-Fi.
+
+## Pauses
+
+If you paused during a round, the video holds that moment, shows **PAUSED** and counts how long the pause lasted.
+
+You can pause for as long as you like (this needs the latest recorder).
 
 ## Getting your recordings
 

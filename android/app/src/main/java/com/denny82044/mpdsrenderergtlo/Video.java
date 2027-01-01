@@ -78,14 +78,20 @@ final class Video {
 
     private final Track video;
     private final int scale;
+    final int width;
+
+    private static int widthFor(int fits, boolean wide) {
+        return wide ? (384 * fits * 16 / 9 + 15) / 16 * 16 : 256 * fits;
+    }
     private long frames;
 
-    Video(File to, int wanted) throws IOException {
+    Video(File to, int wanted, boolean wide) throws IOException {
         // older phones' encoders may not manage the size asked for
         int fits = wanted;
-        while (fits > 2 && !supports(256 * fits, 384 * fits)) fits--;
+        while (fits > 2 && !supports(widthFor(fits, wide), 384 * fits)) fits--;
         scale = fits;
-        MediaFormat f = MediaFormat.createVideoFormat("video/avc", 256 * scale, 384 * scale);
+        width = widthFor(fits, wide);
+        MediaFormat f = MediaFormat.createVideoFormat("video/avc", width, 384 * scale);
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
         f.setInteger(MediaFormat.KEY_BIT_RATE, 4_000_000 * scale);
         f.setInteger(MediaFormat.KEY_FRAME_RATE, 60);
@@ -110,7 +116,7 @@ final class Video {
     void addFrame(Painter painter) {
         int i = video.input();
         painter.paint(scale, video.codec.getInputImage(i).getPlanes());
-        video.codec.queueInputBuffer(i, 0, 256 * scale * 384 * scale * 3 / 2, videoTime(), 0);
+        video.codec.queueInputBuffer(i, 0, width * 384 * scale * 3 / 2, videoTime(), 0);
         frames++;
         video.drain(false);
     }

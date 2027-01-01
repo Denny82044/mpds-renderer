@@ -25,10 +25,13 @@ import android.widget.TextView;
 import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 
+import android.app.AlertDialog;
+import android.widget.CheckBox;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Inet4Address;
@@ -273,6 +276,7 @@ public class MainActivity extends AppCompatActivity {
         work(name, "Reading...", () -> {
             if (files == ftp) ftp.wake();
             List<Recordings.Run> runs = Recordings.runs(files, folder, name);
+            for (Recordings.Run r : runs) r.wifi = files instanceof FtpStore;
             then(() -> scores(name, runs));
         });
     }
@@ -280,6 +284,7 @@ public class MainActivity extends AppCompatActivity {
     private void scores(String title, List<Recordings.Run> runs) {
         clear(title, runs.isEmpty() ? "There are no runs here." : "Which score? Best first.");
         for (Recordings.Run run : runs) button(run.label(), () -> go(() -> options(run)));
+        if (runs.size() > 1) button("Render several at once", () -> go(() -> several(runs)));
     }
 
     private Spinner spinner(String label, String[] choices, int selected) {
@@ -301,11 +306,8 @@ public class MainActivity extends AppCompatActivity {
         Spinner[] who = new Spinner[run.chars.length];
         for (int i = 0; i < who.length; i++)
             who[i] = spinner(i == 0 ? "You" : who.length == 2 ? "COM" : "COM " + i, Recordings.NAMES, run.chars[i]);
-        Spinner quality = spinner("Video quality", new String[] {
-                "Original - looks like the DS (768 x 1152)",
-                "HD - smooth 3D (768 x 1152, takes longer)",
-                "Ultra HD - smooth 3D (1024 x 1536, takes longest)" },
-                getPreferences(MODE_PRIVATE).getInt("quality", 0));
+        Spinner quality = qualitySpinner();
+        CheckBox wide = wideBox();
         button("Make the video", () -> {
             int[] chars = new int[who.length];
             boolean[] used = new boolean[8];
@@ -317,30 +319,115 @@ public class MainActivity extends AppCompatActivity {
                 }
                 used[chars[i]] = true;
             }
-            int q = quality.getSelectedItemPosition();
-            getPreferences(MODE_PRIVATE).edit().putInt("quality", q).apply();
-            render(run, chars, q);
+            start(Collections.singletonList(run), Collections.singletonList(chars), quality, wide);
         });
     }
 
-    private void render(Recordings.Run run, int[] chars, int quality) {
-        work("Making the video", "Keep the app open.", () -> {
-            long began = SystemClock.elapsedRealtime();
-            try (OutputStream out = new FileOutputStream(file("run.mprp"))) {
+    private Spinner qualitySpinner() {
+        return spinner("Video quality", new String[] {
+                "Original - looks like the DS", "HD - smooth 3D (takes longer)",
+                "Ultra HD - smooth 3D, bigger (takes longest)" },
+                getPreferences(MODE_PRIVATE).getInt("quality", 0));
+    }
+
+    private CheckBox wideBox() {
+        CheckBox box = new CheckBox(this);
+        box.setText("Widescreen 16:9, screens in the middle (recommended)");
+        box.setChecked(true);
+        page.addView(box);
+        return box;
+    }
+
+    private void several(List<Recordings.Run> runs) {
+        clear("Render several", "Tick the runs you want. Characters are the ones saved with each run.");
+        List<CheckBox> boxes = new ArrayList<>();
+        for (Recordings.Run run : runs) {
+            CheckBox box = new CheckBox(this);
+            box.setText(run.label());
+            page.addView(box);
+            boxes.add(box);
+        }
+        Spinner quality = qualitySpinner();
+        CheckBox wide = wideBox();
+        button("Make the videos", () -> {
+            List<Recordings.Run> picked = new ArrayList<>();
+            List<int[]> chars = new ArrayList<>();
+            for (int i = 0; i < runs.size(); i++)
+                if (boxes.get(i).isChecked()) {
+                    picked.add(runs.get(i));
+                    chars.add(runs.get(i).chars);
+                }
+            if (!picked.isEmpty()) start(picked, chars, quality, wide);
+        });
+    }
+
+    /** Asks what needs asking, then renders. */
+    private void start(List<Recordings.Run> runs, List<int[]> chars, Spinner quality, CheckBox wide) {
+        int q = quality.getSelectedItemPosition();
+        getPreferences(MODE_PRIVATE).edit().putInt("quality", q).apply();
+        boolean widescreen = wide.isChecked();
+        Runnable ready = () -> {
+            if (!runs.get(0).wifi) render(runs, chars, q, widescreen, false);
+            else new AlertDialog.Builder(this)
+                    .setMessage("Also save the replay file(s) on this phone?")
+                    .setPositiveButton("Save a copy", (d, w) -> render(runs, chars, q, widescreen, true))
+                    .setNegativeButton("Just the video", (d, w) -> render(runs, chars, q, widescreen, false))
+                    .show();
+        };
+        if (widescreen) ready.run();
+        else new AlertDialog.Builder(this)
+                .setMessage("Make a tall video? YouTube may turn it into a Short and crop it, "
+                        + "which makes the run harder to read.")
+                .setPositiveButton("Yes, make it tall", (d, w) -> ready.run())
+                .setNegativeButton("Go back", null)
+                .show();
+    }
+
+    /** Copies a replay to Downloads, named by its score. Android adds (1), (2)... to repeats. */
+    private void keep(Recordings.Run run) throws IOException {
+        String name = run.score / 10 + "." + run.score % 10 + "in.mprp";
+        if (Build.VERSION.SDK_INT >= 29) {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Downloads.DISPLAY_NAME, name);
+            values.put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream");
+            values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/MPDS Renderer");
+            Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) throw new IOException("Could not save the replay.");
+            try (OutputStream out = getContentResolver().openOutputStream(uri)) {
                 out.write(run.data);
             }
+        } else {
+            File folder = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), to = new File(folder, name);
+            for (int n = 1; to.exists(); n++) to = new File(folder, name.replace(".mprp", " (" + n + ").mprp"));
+            try (OutputStream out = new FileOutputStream(to)) {
+                out.write(run.data);
+            }
+        }
+    }
+
+    private void render(List<Recordings.Run> runs, List<int[]> chars, int quality, boolean wide, boolean keepReplays) {
+        work("Making the video", "Keep the app open.", () -> {
+            long began = SystemClock.elapsedRealtime();
+            if (keepReplays) for (Recordings.Run run : runs) keep(run);
             copy(getAssets().open("render.sav"), new FileOutputStream(file("render.sav")));
-            File out = file("video.mp4");
-            new RenderJob(getFilesDir(), (message, percent) -> say(message + "\nKeep the app open.", percent))
-                    .run(out, chars, quality);
-            String name = (run.video + new String[] { "", " HD", " Ultra HD" }[quality])
-                    .replaceAll("[\\\\/:*?\"<>|]", "");
-            save(out, name + ".mp4", (SystemClock.elapsedRealtime() - began) / 1000);
+            for (int i = 0; i < runs.size(); i++) {
+                Recordings.Run run = runs.get(i);
+                String which = runs.size() > 1 ? "Video " + (i + 1) + " of " + runs.size() + "\n" : "";
+                try (OutputStream out = new FileOutputStream(file("run.mprp"))) {
+                    out.write(run.data);
+                }
+                File out = file("video.mp4");
+                new RenderJob(getFilesDir(), (message, percent) -> say(which + message + "\nKeep the app open.", percent))
+                        .run(out, chars.get(i), quality, wide);
+                String name = (run.video + new String[] { "", " HD", " Ultra HD" }[quality])
+                        .replaceAll("[\\\\/:*?\"<>|]", "");
+                save(out, name + ".mp4", (SystemClock.elapsedRealtime() - began) / 1000, i == runs.size() - 1);
+            }
         });
     }
 
     /** Puts the video where the phone's gallery can see it. */
-    private void save(File video, String name, long seconds) throws IOException {
+    private void save(File video, String name, long seconds, boolean last) throws IOException {
         if (Build.VERSION.SDK_INT >= 29) {
             ContentValues values = new ContentValues();
             values.put(MediaStore.Video.Media.DISPLAY_NAME, name);
@@ -350,13 +437,13 @@ public class MainActivity extends AppCompatActivity {
             if (uri == null) throw new IOException("Could not save the video.");
             copy(new FileInputStream(video), getContentResolver().openOutputStream(uri));
             video.delete();
-            done(uri, seconds, "Saved in Movies/MPDS Renderer.");
+            if (last) done(uri, seconds, "Saved in Movies/MPDS Renderer.");
         } else {
             File kept = new File(getExternalFilesDir(Environment.DIRECTORY_MOVIES), name);
             copy(new FileInputStream(video), new FileOutputStream(kept));
             video.delete();
             MediaScannerConnection.scanFile(this, new String[] { kept.getPath() }, new String[] { "video/mp4" },
-                    (path, uri) -> done(uri, seconds, "Saved: " + path));
+                    (path, uri) -> { if (last) done(uri, seconds, "Saved: " + path); });
         }
     }
 
@@ -456,6 +543,19 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    /** The mod's code, near the start of the game, points at its own variables (at 0x02002540). */
+    private static boolean has1080HzMod(File rom) throws IOException {
+        byte[] code = new byte[0x2000];
+        try (RandomAccessFile in = new RandomAccessFile(rom, "r")) {
+            if (in.length() < 0x8000) return false;
+            in.seek(0x6000);
+            in.readFully(code);
+        }
+        for (int i = 0; i < code.length; i += 4)
+            if (code[i] == 0x40 && code[i + 1] == 0x25 && code[i + 2] == 0 && code[i + 3] == 0x02) return true;
+        return false;
+    }
+
     private void takeRom(Uri from) throws IOException {
         File part = file("rom.part");
         copy(getContentResolver().openInputStream(from), new FileOutputStream(part));
@@ -465,6 +565,10 @@ public class MainActivity extends AppCompatActivity {
                 part.delete();
                 throw new IOException("That is not Mario Party DS (USA). Choose your .nds game file.");
             }
+        }
+        if (!has1080HzMod(part)) {
+            part.delete();
+            throw new IOException("That game does not have the 1080Hz mod. The 60Hz CPS overlay mod does not work.");
         }
         if (!part.renameTo(file("rom.nds"))) throw new IOException("Could not keep the game. Is the phone full?");
         // saved menu positions belong to the old copy of the game

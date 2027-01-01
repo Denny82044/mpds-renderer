@@ -23,6 +23,7 @@ final class Recordings {
         byte[] data;
         int score;                 // tenths of an inch
         int[] chars = { 0, 1 };    // you, then the COM(s)
+        boolean wifi;            // fetched from the 3DS over Wi-Fi
         boolean recorded;          // were the characters saved with it?
         String name, video;
 

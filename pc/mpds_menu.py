@@ -476,7 +476,7 @@ def wireless(rom, base='/mpdsrecorder'):
                 print()
                 fetch_session(card, card.join(gtlo, name), local)
                 runs = runs_in(local)
-                if runs: pick_run(rom, name + '\nWhich score? (best first)', runs)
+                if runs: pick_run(rom, name + '\nWhich score? (best first)', runs, wireless=True)
                 else: pause('That session is empty.')
     except Back:
         pass
@@ -530,6 +530,17 @@ def choose_quality():
         'Ultra HD - smooth 3D, bigger video (1024 x 1536, takes longest)'])]
 
 
+def choose_shape():
+    """True for a 16:9 video, False for just the two screens."""
+    while True:
+        title('Video shape?')
+        if ask(['Widescreen 16:9, screens in the middle (recommended)', 'Just the two screens (tall)']) == 0:
+            return True
+        title('Are you sure?\nYouTube may turn a tall video into a Short and crop it,\nwhich makes the run harder to read.')
+        if ask(['No, go back', 'Yes, make it tall']) == 1:
+            return False
+
+
 def free_name(name):
     name = re.sub(r'[<>:"/\\|?*]', '-', name)
     path, n = os.path.join(OUT, name + '.mp4'), 2
@@ -543,7 +554,7 @@ def bar(part, text):
     print(f'\r  [{"#" * filled}{"." * (30 - filled)}] {int(part * 100):3d}%  {text:<28}', end='', flush=True)
 
 
-def render(rom, run, chars, scale=1):
+def render(rom, run, chars, scale=1, wide=True, batch=False):
     """Render in a second copy of this program, so the emulator's chatter stays out of sight."""
     _, _, _, load, video = run
     video += {3: ' HD', 4: ' Ultra HD'}.get(scale, '')
@@ -554,7 +565,7 @@ def render(rom, run, chars, scale=1):
         with open(replay, 'wb') as f: f.write(load())
         command = [sys.executable] if FROZEN else [sys.executable, os.path.abspath(R.__file__)]
         command += [rom, replay, tmp, '--characters', ','.join(R.NAMES[c] for c in chars),
-                    '--scale', str(scale)]
+                    '--scale', str(scale)] + ([] if wide else ['--tall'])
         env = dict(os.environ, MPDS_CHILD='1', PYTHONUNBUFFERED='1')
         if FROZEN and os.name != 'nt':  # the second copy needs the package's libraries again
             env['LD_LIBRARY_PATH'] = sys._MEIPASS
@@ -574,31 +585,87 @@ def render(rom, run, chars, scale=1):
         if child.returncode or not made:
             print('\n\nSomething went wrong. Please send a picture of this:\n')
             print('\n'.join(seen))
-            pause('')
-            return
+            if not batch: pause('')
+            return None
         out = free_name(video)
         shutil.move(os.path.join(tmp, made[0]), out)
     bar(1, 'Done!')
     print(f'\n\nYour video is here:\n  {out}\n')
+    if batch: return out
     choice = ask([], extra=[('o', 'Watch it now'), ('f', 'Open the videos folder'), ('m', 'Make another')], back=False)
     if choice in ('o', 'f'):
         open_it(out if choice == 'o' else OUT)
 
 
-def pick_run(rom, heading, runs):
+REPLAYS = os.path.join(APP, 'replays')
+
+
+def save_replays(runs):
+    """Keep copies of replays from the 3DS, named by score: 28.8in.mprp, 28.8in (1).mprp ..."""
+    title(f'Also save the replay file(s) on this computer? ({len(runs)})')
+    if ask(['Yes, save a copy', 'No, only make the video'], back=False): return
+    os.makedirs(REPLAYS, exist_ok=True)
+    for run in runs:
+        name, n = f'{run[1] / 10:.1f}in', 0
+        path = os.path.join(REPLAYS, name + '.mprp')
+        while os.path.exists(path):
+            n += 1
+            path = os.path.join(REPLAYS, f'{name} ({n}).mprp')
+        with open(path, 'wb') as f: f.write(run[3]())
+    print(f'\nSaved in {REPLAYS}')
+
+
+def choose_several(heading, runs):
+    """Which runs to render in one go, typed as numbers: 1,3,5-7 or all."""
+    while True:
+        title(heading)
+        for i, run in enumerate(runs): print(f'  [{i + 1}] {run[0]}')
+        typed = input('\nType numbers (like 1,3,5-7) or "all", or B to go back: ').strip().lower()
+        if typed == 'b': raise Back
+        if typed == 'all': return list(runs)
+        try:
+            picked = []
+            for part in typed.split(','):
+                low, _, high = part.partition('-')
+                picked += range(int(low), int(high or low) + 1)
+            if picked and all(0 < i <= len(runs) for i in picked):
+                return [runs[i - 1] for i in dict.fromkeys(picked)]
+        except ValueError:
+            pass
+        pause("Those numbers didn't work.")
+
+
+def render_several(rom, heading, runs, wireless):
+    picked = choose_several(heading, runs)
+    chars = [run[2] or choose_characters(run[2]) for run in picked]  # as recorded, where known
+    scale, wide = choose_quality(), choose_shape()
+    if wireless: save_replays(picked)
+    made = 0
+    for run, who in zip(picked, chars):
+        made += bool(render(rom, run, who, scale, wide, batch=True))
+    pause(f'Made {made} of {len(picked)} video(s). They are in:\n{OUT}')
+
+
+def pick_run(rom, heading, runs, wireless=False):
     """Choose a score, then characters, then render. Stays here until 'go back'."""
     while True:
         title(heading)
         try:
-            run = runs[ask([r[0] for r in runs])]
+            picked = ask([r[0] for r in runs], extra=[('s', 'Render several at once')])
+            if picked == 's':
+                render_several(rom, heading, runs, wireless)
+                continue
+            run = runs[picked]
         except Back:
             return
         try:
             chars = choose_characters(run[2])
             scale = choose_quality()
+            wide = choose_shape()
+            if wireless: save_replays([run])
         except Back:
             continue
-        render(rom, run, chars, scale)
+        render(rom, run, chars, scale, wide)
 
 
 def browse_card(rom, drive):

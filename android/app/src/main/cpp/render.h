@@ -12,4 +12,4 @@ std::string render_run(const char* rom, const char* save, const char* replay, co
                        const int* chars, int detail, Listener& out, std::string* result);
 
 // The current picture, `scale` times the size, as the three planes a video encoder takes
-void fill_yuv(int scale, uint8_t* y, int yRow, int yStep, uint8_t* u, int uRow, int uStep, uint8_t* v, int vRow, int vStep);
+void fill_yuv(int width, int scale, uint8_t* y, int yRow, int yStep, uint8_t* u, int uRow, int uStep, uint8_t* v, int vRow, int vStep);
