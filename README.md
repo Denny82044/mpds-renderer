@@ -14,7 +14,7 @@ You play on a real 3DS or 2DS with the [MPDS Recorder](https://github.com/Denny8
 
 ## Download
 
-Download the [latest release](https://github.com/Denny82044/mpds-renderer/releases/latest) for your operating system.
+Go to the **Releases** page (right side of this page) and pick your system.
 
 ### Windows
 1. Put `MPDS-Renderer.exe` in a new folder.
@@ -61,7 +61,7 @@ Then choose a session, a score, the characters and the video quality.
 |---|---|
 | `pc/` | Windows and Linux app (Python) |
 | `android/` | Android app (open in Android Studio and press Run) |
-| `desmume/` | Changes to the DeSmuME emulator |
+| `desmume/` | Changes made to the DeSmuME emulator |
 | `tests/` | Developer tests (some paths are hard-coded to `/tmp`) |
 
 DeSmuME changes apply to [TASEmulators/desmume](https://github.com/TASEmulators/desmume) at commit `b549f71b83287f265b6d74b9e77ef5d98a617190`:
@@ -70,7 +70,7 @@ DeSmuME changes apply to [TASEmulators/desmume](https://github.com/TASEmulators/
 
 **Linux** (built on Ubuntu 24.04, Python 3.12): in `desmume/src/frontend/interface`, run `meson setup build --buildtype=release && ninja -C build`. Copy `libdesmume.so` into `pc/`, install `py-desmume==0.0.9`, `pillow` and `pyinstaller`, then run `pyinstaller MPDS-Renderer-linux.spec` inside `pc/`.
 
-**Windows:** download `windows-dlls.zip` from Releases and extract `desmume.dll` and `SDL2.dll` into `pc/`. Run `setup.bat`, then `build_exe.bat`. To rebuild the DLL yourself, see `desmume/build_windows_dll.py` and `desmume/link_windows_dll.sh` (Linux with mingw-w64; edit the paths first).
+**Windows:** put `desmume.dll` and `SDL2.dll` in `pc/`, run `setup.bat`, then `build_exe.bat`. The DLL was cross-compiled on Linux with mingw-w64, SDL2 2.30.9 and zlib 1.3.1: see `desmume/build_windows_dll.py` (edit the paths at the top) and `desmume/link_windows_dll.sh`.
 
 ## Credits and licences
 

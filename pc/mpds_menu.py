@@ -471,7 +471,17 @@ def wireless(rom, base='/mpdsrecorder'):
                     pause('No recordings found on your 3DS yet.\nPlay a round with the recorder first.')
                     return
                 title('Connected to your 3DS. Which session? (newest first)')
-                name = sessions[ask(sessions)]
+                picked = ask(sessions, extra=[('m', 'Pick from several sessions')])
+                if picked == 'm':
+                    everything = []
+                    for name in sessions:
+                        local = os.path.join(cache, name)
+                        print()
+                        fetch_session(card, card.join(gtlo, name), local)
+                        everything.append((name, runs_in(local)))
+                    try: pick_across(rom, everything, True)
+                    except Back: continue
+                name = sessions[picked]
                 local = os.path.join(cache, name)
                 print()
                 fetch_session(card, card.join(gtlo, name), local)
@@ -600,10 +610,11 @@ def render(rom, run, chars, scale=1, wide=True, batch=False):
 REPLAYS = os.path.join(APP, 'replays')
 
 
-def save_replays(runs):
+def save_replays(runs, confirm=True):
     """Keep copies of replays from the 3DS, named by score: 28.8in.mprp, 28.8in (1).mprp ..."""
-    title(f'Also save the replay file(s) on this computer? ({len(runs)})')
-    if ask(['Yes, save a copy', 'No, only make the video'], back=False): return
+    if confirm:
+        title(f'Also save the replay file(s) on this computer? ({len(runs)})')
+        if ask(['Yes, save a copy', 'No, only make the video'], back=False): return
     os.makedirs(REPLAYS, exist_ok=True)
     for run in runs:
         name, n = f'{run[1] / 10:.1f}in', 0
@@ -635,8 +646,50 @@ def choose_several(heading, runs):
         pause("Those numbers didn't work.")
 
 
+def pick_across(rom, sessions, wireless):
+    """sessions: [(name, runs)]. Pick single runs, whole sessions, or a mix of both."""
+    runs = [run for _, found in sessions for run in found]
+    while True:
+        title('Pick runs from any session')
+        number = 0
+        for s, (name, found) in enumerate(sessions):
+            print(f'\n  S{s + 1}: {name}')
+            for run in found:
+                number += 1
+                print(f'    [{number}] {run[0]}')
+        typed = input('\nRuns (1,3,5-7), whole sessions (S1,S3), a mix, or "all". B goes back: ').strip().lower()
+        if typed == 'b': raise Back
+        picked = []
+        try:
+            for part in (typed.split(',') if typed != 'all' else []):
+                part = part.strip()
+                if part.startswith('s'):
+                    s = int(part[1:])
+                    if s < 1: raise ValueError
+                    picked += sessions[s - 1][1]
+                else:
+                    low, _, high = part.partition('-')
+                    low, high = int(low), int(high or low)
+                    if not 0 < low <= high <= len(runs): raise ValueError
+                    picked += runs[low - 1:high]
+        except (ValueError, IndexError):
+            pause("Those choices didn't work.")
+            continue
+        picked = runs if typed == 'all' else list({id(run): run for run in picked}.values())
+        if not picked: continue
+        title(f'{len(picked)} run(s) picked. What should happen?')
+        if ask(['Make the videos', 'Only save the replay files']) == 0:
+            render_picked(rom, picked, wireless)
+        else:
+            save_replays(picked, confirm=False)
+            pause('')
+
+
 def render_several(rom, heading, runs, wireless):
-    picked = choose_several(heading, runs)
+    render_picked(rom, choose_several(heading, runs), wireless)
+
+
+def render_picked(rom, picked, wireless):
     chars = [run[2] or choose_characters(run[2]) for run in picked]  # as recorded, where known
     scale, wide = choose_quality(), choose_shape()
     if wireless: save_replays(picked)
@@ -692,7 +745,12 @@ def browse_card(rom, drive):
             return
         names = ([f'Latest session ({len(latest)} run(s), newest recordings)'] if latest else []) + sessions
         title('Which session? (newest first)')
-        picked = ask(names)
+        picked = ask(names, extra=[('m', 'Pick from several sessions')])
+        if picked == 'm':
+            everything = [('Latest session', latest)] if latest else []
+            everything += [(name, runs_in(os.path.join(gtlo, name))) for name in sessions]
+            try: pick_across(rom, everything, False)
+            except Back: continue
         if latest and picked == 0:
             pick_run(rom, 'Latest session - which score?', latest)
             continue

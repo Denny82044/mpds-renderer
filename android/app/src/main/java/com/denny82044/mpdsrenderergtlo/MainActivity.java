@@ -268,6 +268,8 @@ public class MainActivity extends AppCompatActivity {
                         : (note.isEmpty() ? "Newest first." : note + "\n\nNewest first."));
                 for (String name : found)
                     button(name, () -> go(() -> session(files, Store.join(gtlo, name), name)));
+                if (!found.isEmpty())
+                    button("Pick from several sessions", () -> go(() -> across(files, gtlo, found)));
             });
         });
     }
@@ -279,6 +281,67 @@ public class MainActivity extends AppCompatActivity {
             for (Recordings.Run r : runs) r.wifi = files instanceof FtpStore;
             then(() -> scores(name, runs));
         });
+    }
+
+    /** Single runs, whole sessions, or a mix of both. */
+    private void across(Store files, String gtlo, List<String> names) {
+        work("Reading every session", "This can take a moment.", () -> {
+            if (files == ftp) ftp.wake();
+            List<List<Recordings.Run>> all = new ArrayList<>();
+            for (String name : names) {
+                List<Recordings.Run> runs = Recordings.runs(files, Store.join(gtlo, name), name);
+                for (Recordings.Run r : runs) r.wifi = files instanceof FtpStore;
+                all.add(runs);
+            }
+            then(() -> {
+                clear("Pick runs", "Tick single runs, or a session's name to take all of it.");
+                List<CheckBox> boxes = new ArrayList<>();
+                List<Recordings.Run> listed = new ArrayList<>();
+                for (int s = 0; s < names.size(); s++) {
+                    CheckBox whole = new CheckBox(this);
+                    whole.setText(names.get(s) + " (whole session)");
+                    whole.setTextSize(18);
+                    page.addView(whole);
+                    List<CheckBox> mine = new ArrayList<>();
+                    for (Recordings.Run run : all.get(s)) {
+                        CheckBox box = new CheckBox(this);
+                        box.setText("      " + run.label());
+                        page.addView(box);
+                        mine.add(box);
+                        boxes.add(box);
+                        listed.add(run);
+                    }
+                    whole.setOnCheckedChangeListener((b, on) -> {
+                        for (CheckBox box : mine) box.setChecked(on);
+                    });
+                }
+                Spinner quality = qualitySpinner();
+                CheckBox wide = wideBox();
+                button("Make the videos", () -> {
+                    List<Recordings.Run> picked = ticked(listed, boxes);
+                    List<int[]> chars = new ArrayList<>();
+                    for (Recordings.Run run : picked) chars.add(run.chars);
+                    if (!picked.isEmpty()) start(picked, chars, quality, wide);
+                });
+                button("Only save the replay files", () -> {
+                    List<Recordings.Run> picked = ticked(listed, boxes);
+                    if (!picked.isEmpty()) work("Saving replays", "One moment.", () -> {
+                        for (Recordings.Run run : picked) keep(run);
+                        then(() -> new AlertDialog.Builder(this)
+                                .setMessage("Saved " + picked.size() + " replay file(s).")
+                                .setPositiveButton("OK", null).show());
+                        then(() -> across(files, gtlo, names));
+                    });
+                });
+            });
+        });
+    }
+
+    private List<Recordings.Run> ticked(List<Recordings.Run> runs, List<CheckBox> boxes) {
+        List<Recordings.Run> picked = new ArrayList<>();
+        for (int i = 0; i < runs.size(); i++)
+            if (boxes.get(i).isChecked()) picked.add(runs.get(i));
+        return picked;
     }
 
     private void scores(String title, List<Recordings.Run> runs) {
